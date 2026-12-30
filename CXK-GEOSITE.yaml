@@ -1,0 +1,202 @@
+# ==================== 锚点配置 ====================
+# 代理提供者模板 - 订阅源基础配置（86400=1天）
+base-provider: &base-provider {type: http, interval: 0, proxy: DIRECT, health-check: {enable: false, lazy: true, url: 'https://www.google.com/generate_204', interval: 300}, exclude-filter: '循环|官网|网址|剩余|流量|过期'}
+
+# 自动测速策略组模板（50ms 容差防抖动）
+url-test: &url-test {type: url-test, include-all: true, interval: 300, tolerance: 50, lazy: true, url: 'https://www.gstatic.com/generate_204', exclude-filter: "(?i)Tailscale|全球直连"}
+
+# ==================== 代理提供者 ====================
+proxy-providers:
+  t1:
+    <<: *base-provider
+    url: "https://your-sub.example.com/v1/client?token=YOUR_TOKEN_1"
+    override: { additional-prefix: "[t1]" }
+  t2:
+    <<: *base-provider
+    url: "https://your-sub.example.com/v1/client?token=YOUR_TOKEN_2"
+    override: { additional-prefix: "[t2]" }
+
+# ==================== 核心配置 ====================
+mode: rule
+mixed-port: 7890
+ipv6: false
+allow-lan: true
+tcp-concurrent: true
+unified-delay: true
+global-client-fingerprint: chrome
+log-level: info
+bind-address: '*'
+find-process-mode: off # always | strict | off（不需要在面板查看进程名时改为 off 更省资源）
+# keep-alive-interval: 30
+# keep-alive-idle: 600
+
+# GeoData 配置（通过 CDN 自动更新可替换为 fastly.jsdelivr.net 或 testingcf.jsdelivr.net）
+geodata-mode: true
+geodata-loader: memconservative
+geo-auto-update: true
+geo-update-interval: 24
+geox-url:
+  geoip: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat"
+  geosite: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat"
+  mmdb: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb"
+
+# WEB UI
+external-ui: ui
+external-ui-name: zashboard
+external-ui-url: https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip
+external-controller: 127.0.0.1:9093
+secret: "your-ui-secret"
+
+# 配置存储
+profile:
+  store-selected: true
+  store-fake-ip: true
+
+# Tun 模式配置
+tun:
+  enable: false
+  stack: mixed
+  dns-hijack:
+    - any:53
+    - tcp://any:53
+  auto-redirect: false
+  auto-route: true
+  auto-detect-interface: true
+
+# 域名嗅探器
+sniffer:
+  enable: true
+  force-dns-mapping: true
+  parse-pure-ip: true
+  sniff:
+    QUIC: { ports: [443, 8443] }
+    TLS: { ports: [443, 8443] }
+    HTTP: { ports: [80, 8080-8880], override-destination: true }
+  force-domain: [+.v2ex.com]
+  skip-domain: ['Mijia Cloud', '+.mihome.com', '+.push.apple.com', '+.jd.com']
+
+# ==================== 极简 GeoSite 规则分流 DNS ====================
+dns:
+  enable: true
+  cache-algorithm: arc
+  prefer-h3: false
+  listen: 127.0.0.1:1053
+  ipv6: false
+  respect-rules: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter-mode: blacklist
+  fake-ip-filter: [
+    '*.lan', '+.local', 'ntp.*.com', '+.stun.*.*', '*.ntp.org.cn', '+.pool.ntp.org',
+    'time.apple.com', 'time.*.apple.com', 'captive.apple.com', '+.msftconnecttest.com',
+    '+.msftncsi.com', '+.ts.net', 'geosite:private', 'geosite:cn', 'geosite:category-ads-all'
+  ]
+  # 引导 DNS（仅用于解析 DoH/DoT 服务器域名，必须为纯 IP）
+  default-nameserver: [223.5.5.5, 119.29.29.29, 180.184.1.1]
+  # 代理节点域名解析
+  proxy-server-nameserver: ['https://doh.pub/dns-query', 'tls://223.5.5.5:853']
+  # 直连流量 DNS（用于 DIRECT 出站和 GeoData CDN 更新）
+  # direct-nameserver: ['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query']
+  # 适配带透明代理/旁路由的 Wi-Fi
+  direct-nameserver: [system]
+  # 默认 DNS（海外域名走代理 DoH，双上游 1.1.1.1 + 8.8.8.8）
+  nameserver:
+    - 'https://1.1.1.1/dns-query#🚀 手动切换'
+    - 'https://8.8.8.8/dns-query#🚀 手动切换'
+  # GeoSite 域名分流 DNS 策略（优先级高于 nameserver）
+  nameserver-policy:
+    'geosite:category-ads-all': rcode://name_error
+    '+.googleapis.cn':
+      - 'https://1.1.1.1/dns-query#🚀 手动切换'
+      - 'https://8.8.8.8/dns-query#🚀 手动切换'
+    'geosite:private,cn,tld-cn,apple-cn,apple@cn,microsoft@cn':
+      - https://doh.pub/dns-query
+      - https://dns.alidns.com/dns-query
+    '+.jsdelivr.net':
+      - https://doh.pub/dns-query
+      - https://dns.alidns.com/dns-query
+
+# ==================== 自建节点（示例） ====================
+proxies:
+  - { name: 🎯 全球直连, type: direct }
+
+  - name: "🇯🇵 JP-Reality"
+    type: vless
+    server: your.server.example.com
+    port: 443
+    uuid: 00000000-0000-0000-0000-000000000000
+    network: tcp
+    udp: true
+    xudp: true
+    tls: true
+    flow: xtls-rprx-vision
+    servername: www.microsoft.com
+    reality-opts:
+      support-x25519mlkem768: true
+      public-key: "YOUR_REALITY_PUBLIC_KEY"
+      short-id: "01234567"
+    client-fingerprint: chrome
+
+  - name: "🇯🇵 JP-Hy2"
+    type: hysteria2
+    server: your.server.example.com
+    port: 8443
+    ports: "20000-30000"
+    hop-interval: 60
+    password: "your-hy2-password"
+    # 千兆下行 / 100M 上行按约 80% 设置，避免 Brutal 发包过载导致上行丢包与断流
+    up: "80 Mbps"
+    down: "800 Mbps"
+    # bbr-profile: "" # Available: "standard", "conservative", "aggressive". Default: "standard"
+    obfs: salamander
+    obfs-password: "your-obfs-password"
+    sni: your.server.example.com
+    skip-cert-verify: false
+    alpn:
+      - h3
+
+# ==================== 代理策略组 ====================
+proxy-groups:
+  - {name: 🚀 手动切换, type: select, proxies: [♻️ 自动选择, 🎯 全球直连, 🇭🇰 香港节点, 🇨🇳 台湾节点, 🇯🇵 日本节点, 🇸🇬 狮城节点, 🇺🇲 美国节点, 🌐 全部节点]}
+  - {name: ♻️ 自动选择, <<: *url-test, filter: "(?i:JP)|港|台|日|坡|美"}
+  - {name: 🤖 人工智能, type: select, proxies: [🇯🇵 日本节点, 🇸🇬 狮城节点, 🇨🇳 台湾节点, 🇺🇲 美国节点, 🚀 手动切换]}
+  # 常用地区节点组
+  - {name: 🇭🇰 香港节点, <<: *url-test, filter: "(?i)港|hk|hkg|hongkong|hong kong"}
+  - {name: 🇨🇳 台湾节点, <<: *url-test, filter: "(?i)台|tw|tpe|taiwan|taipei"}
+  - {name: 🇯🇵 日本节点, <<: *url-test, filter: "(?i)日|东京|jp|jpn|japan|tokyo"}
+  - {name: 🇸🇬 狮城节点, type: select, include-all: true, filter: "(?i)新加坡|狮城|坡|sg|singapore"}
+  - {name: 🇺🇲 美国节点, type: select, include-all: true, filter: "(?i)美|洛杉矶|us|usa|unitedstates|united states"}
+  - {name: 🌐 全部节点, type: select, include-all: true}
+  # Final
+  - {name: 🐟 漏网之鱼, type: select, proxies: [🚀 手动切换, 🎯 全球直连, 🌐 全部节点]}
+
+# ==================== 路由规则 ====================
+rules:
+  - GEOIP,private,DIRECT,no-resolve
+  - GEOSITE,private,DIRECT
+  # 广告屏蔽
+  - GEOSITE,category-ads-all,REJECT
+  # Google Play CN 特殊域名置于 cn / tld-cn 之前走代理
+  - DOMAIN-SUFFIX,googleapis.cn,🚀 手动切换
+  # 国内常见域名与 IP/AppleCN/MicrosoftCN 直连（置于 QUIC 屏蔽之前 国内直连照常享受高速 QUIC）
+  - GEOSITE,cn,DIRECT
+  - GEOSITE,tld-cn,DIRECT
+  - GEOSITE,apple-cn,DIRECT
+  - GEOSITE,microsoft@cn,DIRECT
+  # 屏蔽 QUIC 之前先使用 no-resolve 匹配
+  - GEOIP,cn,DIRECT,no-resolve
+  # 屏蔽海外流量的 UDP 443（QUIC/HTTP3），强制 YouTube 等走更稳定的 TCP
+  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT
+  # YouTube 单独走主力代理（置于 google 之前，避免视频大流量占用 AI 组）
+  - GEOSITE,youtube,🚀 手动切换
+  # 海外 AI、Google 账号/API 及 TikTok 统一走 AI 组
+  - GEOSITE,category-ai-!cn,🤖 人工智能
+  - GEOSITE,google,🤖 人工智能
+  - GEOSITE,tiktok,🤖 人工智能
+  # 其余海外代理域名
+  - GEOSITE,geolocation-!cn,🚀 手动切换
+  # 末尾解析一次真实 IP
+  - GEOIP,cn,DIRECT
+  # 兜底规则
+  - MATCH,🐟 漏网之鱼
+# ==================== EOF ====================
